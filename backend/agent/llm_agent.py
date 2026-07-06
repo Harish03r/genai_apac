@@ -23,6 +23,7 @@ import tools_core as tc
 from agent.rules_agent import get_session, log_audit, ROLE_PERMISSIONS, is_allowed, tr
 
 ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
+GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY")
 
 SYSTEM_PROMPT = """You are the Conversational Crime Intelligence Assistant for a state police
 crime database platform. You help investigators, analysts, supervisors, and policymakers query
@@ -58,11 +59,25 @@ def _build_tool_schemas():
 
 
 def handle_message(session_id, message, role="Investigator", user_name="user", lang="en"):
-    """Real Claude-driven agent loop. Falls back gracefully if the SDK/key is unavailable."""
-    if not ANTHROPIC_API_KEY:
-        from agent.rules_agent import handle_message as fallback
-        return fallback(session_id, message, role, user_name, lang)
+    """LLM-driven agent loop supporting Claude (Anthropic) or Gemini (Google).
+    
+    Attempts to use Gemini if GOOGLE_API_KEY is set, otherwise falls back to Claude
+    if ANTHROPIC_API_KEY is set, otherwise uses rule-based agent.
+    """
+    # Try Google Gemini first if available
+    if GOOGLE_API_KEY:
+        return _handle_gemini(session_id, message, role, user_name, lang)
+    
+    # Fall back to Anthropic Claude
+    if ANTHROPIC_API_KEY:
+        return _handle_claude(session_id, message, role, user_name, lang)
+    
+    # Fall back to rules-based agent if no API keys
+    from agent.rules_agent import handle_message as fallback
+    return fallback(session_id, message, role, user_name, lang)
 
+def _handle_claude(session_id, message, role="Investigator", user_name="user", lang="en"):
+    """Claude-driven agent loop via Anthropic API."""
     try:
         import anthropic
     except ImportError:
@@ -115,3 +130,110 @@ def handle_message(session_id, message, role="Investigator", user_name="user", l
     session["llm_history"] = messages
     return {"reply": "I reached the tool-call limit for this turn -- please refine your question.",
             "intent": "llm_agentic", "tool_calls": tool_calls_log}
+
+
+def _handle_gemini(session_id, message, role="Investigator", user_name="user", lang="en"):
+    """Gemini-driven agent loop via Google API."""
+    try:
+        import google.generativeai as genai
+    except ImportError:
+        from agent.rules_agent import handle_message as fallback
+        return fallback(session_id, message, role, user_name, lang)
+
+    session = get_session(session_id)
+    genai.configure(api_key=GOOGLE_API_KEY)
+    client = genai.GenerativeModel("gemini-1.5-pro")
+    tools = _build_gemini_tool_schemas()
+
+    messages = session.get("llm_history", [])
+    role_note = f"\n\nCurrent user role: {role}. Language for final reply: {lang}."
+    messages.append({"role": "user", "parts": [message + role_note]})
+
+    tool_calls_log = []
+    for _ in range(6):  # bounded agentic loop
+        try:
+            resp = client.generate_content(
+                messages,
+                tools=tools,
+                system_instruction=SYSTEM_PROMPT,
+                tool_config=genai.types.ToolConfig(
+                    function_calling_config=genai.types.FunctionCallingConfig("ANY")
+                ),
+            )
+        except Exception as e:
+            # If tool config is not supported in this version, try without it
+            resp = client.generate_content(
+                messages,
+                tools=tools,
+                system_instruction=SYSTEM_PROMPT,
+            )
+
+        # Append assistant response
+        messages.append({"role": "model", "parts": resp.content.parts})
+
+        # Check if there are tool calls to process
+        tool_calls_made = False
+        tool_results = []
+
+        for part in resp.content.parts:
+            if hasattr(part, "function_call"):
+                tool_calls_made = True
+                fn_call = part.function_call
+                fn = tc.TOOL_REGISTRY.get(fn_call.name)
+                try:
+                    args = dict(fn_call.args) if hasattr(fn_call, "args") else {}
+                    args = {k: v for k, v in args.items() if v not in (None, "")}
+                    result = fn(**args) if fn else {"error": f"unknown tool {fn_call.name}"}
+                except Exception as e:
+                    result = {"error": str(e)}
+                tool_calls_log.append({"tool": fn_call.name, "args": dict(fn_call.args or {}), "result": result})
+                tool_results.append(
+                    genai.protos.Content(
+                        parts=[
+                            genai.protos.Part.from_text(
+                                json.dumps(result, default=str)[:8000]
+                            )
+                        ],
+                        role="function",
+                    )
+                )
+
+        # If no tool calls, we're done
+        if not tool_calls_made:
+            final_text = "".join(
+                part.text for part in resp.content.parts if hasattr(part, "text")
+            )
+            session["llm_history"] = messages
+            log_audit(role, user_name, "llm_agent_turn", message)
+            return {"reply": final_text, "intent": "llm_agentic", "tool_calls": tool_calls_log}
+
+        # Add tool results to message history
+        if tool_results:
+            messages.append({"role": "user", "parts": tool_results})
+
+    session["llm_history"] = messages
+    return {
+        "reply": "I reached the tool-call limit for this turn -- please refine your question.",
+        "intent": "llm_agentic",
+        "tool_calls": tool_calls_log,
+    }
+
+
+def _build_gemini_tool_schemas():
+    """Build Gemini-compatible tool schemas from tools_core function signatures."""
+    import inspect
+    schemas = []
+    for name, fn in tc.TOOL_REGISTRY.items():
+        sig = inspect.signature(fn)
+        props = {}
+        for pname, p in sig.parameters.items():
+            props[pname] = {"type": "string", "description": f"parameter {pname}"}
+        schemas.append(
+            {
+                "name": name,
+                "description": (fn.__doc__ or name).strip(),
+                "parameters": {"type": "object", "properties": props},
+            }
+        )
+    import google.generativeai as genai
+    return [genai.protos.Tool(function_declarations=schemas)]

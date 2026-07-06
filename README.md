@@ -30,9 +30,10 @@ represented anywhere in the code or data.
 - **Agentic AI**: `backend/agent/rules_agent.py` is an offline, dependency-free
   agentic orchestrator (intent classification -> tool selection -> multi-turn
   session memory -> templated NLG). `backend/agent/llm_agent.py` is a genuine
-  Claude tool-calling agent loop that activates automatically the moment an
-  `ANTHROPIC_API_KEY` environment variable is present -- same tool registry,
-  real autonomous reasoning.
+  LLM-powered agentic loop that activates automatically when `ANTHROPIC_API_KEY`
+  or `GOOGLE_API_KEY` environment variables are set. Supports both Claude (Anthropic)
+  and Gemini (Google) with identical tool-calling behavior and autonomous reasoning.
+  Falls back to rules-agent gracefully if no API keys are present.
 - **MCP (Model Context Protocol)**: `backend/mcp_server/server.py` is a real MCP
   server (built with the official `mcp` Python SDK / FastMCP) exposing all 16
   crime-intelligence tools. Point Claude Desktop, an MCP Inspector, or any other
@@ -60,13 +61,23 @@ pip install -r requirements.txt
 # (re)generate the synthetic database if you want fresh data:
 python3 data/generate_data.py
 
-# optional: enable real Claude-driven agentic reasoning
+# OPTIONAL: Enable LLM-powered agentic reasoning with Claude (Anthropic):
 export ANTHROPIC_API_KEY=sk-ant-...
+
+# OR enable Gemini-powered agent reasoning (Google):
+export GOOGLE_API_KEY=<your-google-api-key>
+
+# (If both keys are set, Gemini takes priority)
 
 python3 -m uvicorn api:app --host 0.0.0.0 --port 8000
 ```
 
 Backend runs at http://localhost:8000. Check http://localhost:8000/api/health.
+
+**API Key Setup:**
+- **Claude/Anthropic**: Get your key from [Anthropic Console](https://console.anthropic.com/) 
+- **Google Gemini**: Get your key from [Google AI Studio](https://makersuite.google.com/app/apikey)
+- Copy [`.env.example`](.env.example) to `.env` and fill in your credentials (optional: you can also set environment variables directly)
 
 ### 2. Frontend
 
@@ -130,9 +141,9 @@ architecture change required:
 
 - Swap SQLite -> **AlloyDB/BigQuery** (tools_core.py's SQL is close to portable).
 - Swap the heuristic forecaster -> **Vertex AI Forecasting / BigQuery ML**.
-- Swap `rules_agent.py` -> **Vertex AI Agent Builder / Gemini function calling**
-  (the tool registry and JSON contracts are already LLM-tool-call shaped; see
-  `llm_agent.py` for the pattern using Claude, directly portable to Gemini).
+- **Already works**: Gemini agent reasoning via `GOOGLE_API_KEY` (set the env var to activate).
+  You can also use **Vertex AI Agent Builder** or **Vertex AI Generative AI** as drop-in
+  replacements -- the tool registry and JSON contracts are LLM-agnostic.
 - Deploy `api.py` and the MCP server on **Cloud Run**; front with **Cloud
   Functions** for event-driven alerting (early warning notifications).
 - Add **Looker** dashboards on top of the same BigQuery tables for the
