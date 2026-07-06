@@ -26,7 +26,7 @@ from typing import Optional
 
 import tools_core as tc
 
-USE_LLM = bool(os.environ.get("ANTHROPIC_API_KEY") or os.environ.get("GOOGLE_API_KEY"))
+USE_LLM = bool(os.environ.get("GOOGLE_API_KEY"))
 if USE_LLM:
     from agent import llm_agent as active_agent
 else:

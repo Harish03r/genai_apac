@@ -1,13 +1,12 @@
 """
-Optional real-LLM agentic loop.
+Gemini-powered agentic AI loop.
 
-If ANTHROPIC_API_KEY (or GOOGLE_API_KEY for Gemini/Vertex, see note below) is
-set in the environment, api.py will route chat turns through this module
-instead of the offline rules_agent. This performs genuine agentic tool-calling:
-the model sees the full tool registry (same functions backing the MCP server),
-decides autonomously which tool(s) to call, receives results, and can chain
-further calls before producing a final grounded answer with citations back to
-the underlying rows (explainability).
+If GOOGLE_API_KEY (Gemini/Vertex) is set in the environment, api.py will route
+chat turns through this module instead of the offline rules_agent. This performs
+genuine agentic tool-calling: the model sees the full tool registry (same functions
+backing the MCP server), decides autonomously which tool(s) to call, receives results,
+and can chain further calls before producing a final grounded answer with citations
+back to the underlying rows (explainability).
 
 Without an API key, the platform still works end-to-end via rules_agent.py --
 this file simply upgrades the reasoning quality once credentials are supplied,
@@ -22,7 +21,6 @@ sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 import tools_core as tc
 from agent.rules_agent import get_session, log_audit, ROLE_PERMISSIONS, is_allowed, tr
 
-ANTHROPIC_API_KEY = os.environ.get("ANTHROPIC_API_KEY")
 GOOGLE_API_KEY = os.environ.get("GOOGLE_API_KEY")
 
 SYSTEM_PROMPT = """You are the Conversational Crime Intelligence Assistant for a state police
@@ -41,95 +39,18 @@ Rules:
 """
 
 
-def _build_tool_schemas():
-    """Auto-derive Claude tool schemas from tools_core function signatures."""
-    import inspect
-    schemas = []
-    for name, fn in tc.TOOL_REGISTRY.items():
-        sig = inspect.signature(fn)
-        props = {}
-        for pname, p in sig.parameters.items():
-            props[pname] = {"type": "string", "description": f"parameter {pname}"}
-        schemas.append({
-            "name": name,
-            "description": (fn.__doc__ or name).strip(),
-            "input_schema": {"type": "object", "properties": props},
-        })
-    return schemas
+
 
 
 def handle_message(session_id, message, role="Investigator", user_name="user", lang="en"):
-    """LLM-driven agent loop supporting Claude (Anthropic) or Gemini (Google).
-    
-    Attempts to use Gemini if GOOGLE_API_KEY is set, otherwise falls back to Claude
-    if ANTHROPIC_API_KEY is set, otherwise uses rule-based agent.
-    """
-    # Try Google Gemini first if available
-    if GOOGLE_API_KEY:
-        return _handle_gemini(session_id, message, role, user_name, lang)
-    
-    # Fall back to Anthropic Claude
-    if ANTHROPIC_API_KEY:
-        return _handle_claude(session_id, message, role, user_name, lang)
-    
-    # Fall back to rules-based agent if no API keys
-    from agent.rules_agent import handle_message as fallback
-    return fallback(session_id, message, role, user_name, lang)
-
-def _handle_claude(session_id, message, role="Investigator", user_name="user", lang="en"):
-    """Claude-driven agent loop via Anthropic API."""
-    try:
-        import anthropic
-    except ImportError:
+    """Gemini-powered agentic loop. Falls back to rules-agent if GOOGLE_API_KEY is not set."""
+    if not GOOGLE_API_KEY:
         from agent.rules_agent import handle_message as fallback
         return fallback(session_id, message, role, user_name, lang)
 
-    session = get_session(session_id)
-    client = anthropic.Anthropic(api_key=ANTHROPIC_API_KEY)
-    tools = _build_tool_schemas()
+    return _handle_gemini(session_id, message, role, user_name, lang)
 
-    messages = session.get("llm_history", [])
-    role_note = f"\n\nCurrent user role: {role}. Language for final reply: {lang}."
-    messages.append({"role": "user", "content": message + role_note})
 
-    tool_calls_log = []
-    for _ in range(6):  # bounded agentic loop
-        resp = client.messages.create(
-            model="claude-sonnet-4-5",
-            max_tokens=1500,
-            system=SYSTEM_PROMPT,
-            tools=tools,
-            messages=messages,
-        )
-        messages.append({"role": "assistant", "content": resp.content})
-
-        if resp.stop_reason != "tool_use":
-            final_text = "".join(b.text for b in resp.content if b.type == "text")
-            session["llm_history"] = messages
-            log_audit(role, user_name, "llm_agent_turn", message)
-            return {"reply": final_text, "intent": "llm_agentic", "tool_calls": tool_calls_log}
-
-        tool_results = []
-        for block in resp.content:
-            if block.type != "tool_use":
-                continue
-            fn = tc.TOOL_REGISTRY.get(block.name)
-            try:
-                args = {k: v for k, v in (block.input or {}).items() if v not in (None, "")}
-                result = fn(**args) if fn else {"error": f"unknown tool {block.name}"}
-            except Exception as e:
-                result = {"error": str(e)}
-            tool_calls_log.append({"tool": block.name, "args": block.input, "result": result})
-            tool_results.append({
-                "type": "tool_result",
-                "tool_use_id": block.id,
-                "content": json.dumps(result, default=str)[:8000],
-            })
-        messages.append({"role": "user", "content": tool_results})
-
-    session["llm_history"] = messages
-    return {"reply": "I reached the tool-call limit for this turn -- please refine your question.",
-            "intent": "llm_agentic", "tool_calls": tool_calls_log}
 
 
 def _handle_gemini(session_id, message, role="Investigator", user_name="user", lang="en"):

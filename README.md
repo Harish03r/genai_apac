@@ -30,10 +30,9 @@ represented anywhere in the code or data.
 - **Agentic AI**: `backend/agent/rules_agent.py` is an offline, dependency-free
   agentic orchestrator (intent classification -> tool selection -> multi-turn
   session memory -> templated NLG). `backend/agent/llm_agent.py` is a genuine
-  LLM-powered agentic loop that activates automatically when `ANTHROPIC_API_KEY`
-  or `GOOGLE_API_KEY` environment variables are set. Supports both Claude (Anthropic)
-  and Gemini (Google) with identical tool-calling behavior and autonomous reasoning.
-  Falls back to rules-agent gracefully if no API keys are present.
+  Gemini-powered agentic loop that activates automatically when `GOOGLE_API_KEY`
+  environment variable is set. Provides autonomous reasoning with identical
+  tool-calling behavior. Falls back to rules-agent gracefully if no API key is present.
 - **MCP (Model Context Protocol)**: `backend/mcp_server/server.py` is a real MCP
   server (built with the official `mcp` Python SDK / FastMCP) exposing all 16
   crime-intelligence tools. Point Claude Desktop, an MCP Inspector, or any other
@@ -61,13 +60,8 @@ pip install -r requirements.txt
 # (re)generate the synthetic database if you want fresh data:
 python3 data/generate_data.py
 
-# OPTIONAL: Enable LLM-powered agentic reasoning with Claude (Anthropic):
-export ANTHROPIC_API_KEY=sk-ant-...
-
-# OR enable Gemini-powered agent reasoning (Google):
+# REQUIRED: Enable Gemini-powered agentic reasoning
 export GOOGLE_API_KEY=<your-google-api-key>
-
-# (If both keys are set, Gemini takes priority)
 
 python3 -m uvicorn api:app --host 0.0.0.0 --port 8000
 ```
@@ -75,9 +69,8 @@ python3 -m uvicorn api:app --host 0.0.0.0 --port 8000
 Backend runs at http://localhost:8000. Check http://localhost:8000/api/health.
 
 **API Key Setup:**
-- **Claude/Anthropic**: Get your key from [Anthropic Console](https://console.anthropic.com/) 
 - **Google Gemini**: Get your key from [Google AI Studio](https://makersuite.google.com/app/apikey)
-- Copy [`.env.example`](.env.example) to `.env` and fill in your credentials (optional: you can also set environment variables directly)
+- Copy [`.env.example`](.env.example) to `.env` and fill in your credentials (optional: you can also set the environment variable directly)
 
 ### 2. Frontend
 
