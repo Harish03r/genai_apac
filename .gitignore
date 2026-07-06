@@ -1,0 +1,21 @@
+# Node
+node_modules/
+frontend/dist/
+frontend/.vite/
+npm-debug.log*
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+*.egg-info/
+
+# Editor/OS
+.DS_Store
+.vscode/
+.idea/
+
+# Runtime artifacts
+*.db-journal
+*.log
